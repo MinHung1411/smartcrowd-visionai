@@ -1,21 +1,26 @@
+import os
+import sys
+import time
+
 # ----------------------------------------------------
-# 1. ZeroGPU Integration (Must be first import for Hugging Face)
+# 1. Runtime Mode Detection (CPU Default vs Optional ZeroGPU)
 # ----------------------------------------------------
-try:
+IS_ZEROGPU = os.environ.get("SPACES_ZERO_GPU", "").lower() == "true"
+if IS_ZEROGPU:
     import spaces
-except ImportError:
+else:
+    os.environ["CUDA_VISIBLE_DEVICES"] = ""
+
     class spaces:
         @staticmethod
         def GPU(func=None, duration=None):
             if func is not None and callable(func):
                 return func
+
             def decorator(f):
                 return f
-            return decorator
 
-import os
-import sys
-import time
+            return decorator
 
 # --- Patch for gradio_client get_type boolean schema bug ---
 try:
@@ -76,15 +81,16 @@ IMGSZ_MAP = {
     "Siêu nét (960px)": 960
 }
 VIDEO_CHOICES = list(IMGSZ_MAP.keys())
+INFER_DEVICE = None if IS_ZEROGPU else "cpu"
 
 # ----------------------------------------------------
-# 2. AI Inference Functions (A100 GPU Accelerated)
+# 2. AI Inference Functions
 # ----------------------------------------------------
 @spaces.GPU(duration=30)
 def detect_image(img, conf):
     if img is None:
         return None, "Vui lòng tải ảnh lên."
-    results = model(img, conf=float(conf), imgsz=640, verbose=False)[0]
+    results = model(img, conf=float(conf), imgsz=640, device=INFER_DEVICE, verbose=False)[0]
     annotated = results.plot()
     count = len(results.boxes)
     
@@ -152,6 +158,7 @@ def detect_video(video_path, frame_skip, conf, iou, imgsz_label, min_hits, max_s
                 conf=float(conf),
                 iou=float(iou),
                 imgsz=imgsz_val,
+                device=INFER_DEVICE,
                 verbose=False,
             )[0]
             first_infer = False
@@ -200,7 +207,7 @@ def detect_webcam(frame, conf, iou, imgsz_label):
     if frame is None:
         return None, ""
     imgsz_val = IMGSZ_MAP.get(imgsz_label, 480)
-    results = model(frame, conf=float(conf), iou=float(iou), imgsz=imgsz_val, verbose=False)[0]
+    results = model(frame, conf=float(conf), iou=float(iou), imgsz=imgsz_val, device=INFER_DEVICE, verbose=False)[0]
     annotated = results.plot()
     count = len(results.boxes)
     density = "AN TOÀN" if count < 10 else "CẢNH BÁO ĐÔNG ĐÚC"
@@ -233,7 +240,7 @@ with gr.Blocks(title="SmartCrowd VisionAI", css=custom_css, theme=gr.themes.Soft
         <div style="text-align: center; padding: 25px 10px 15px 10px;">
             <div style="display: inline-flex; align-items: center; gap: 10px; background: rgba(13, 148, 136, 0.15); border: 1px solid rgba(13, 148, 136, 0.3); padding: 6px 16px; rounded: 9999px; border-radius: 30px; margin-bottom: 12px;">
                 <span style="height: 8px; width: 8px; background-color: #10b981; border-radius: 50%; display: inline-block;"></span>
-                <span style="font-size: 13px; font-weight: bold; color: #5eead4; letter-spacing: 0.05em; text-transform: uppercase;">A100 GPU Accelerated • Databricks Medallion Lakehouse</span>
+                <span style="font-size: 13px; font-weight: bold; color: #5eead4; letter-spacing: 0.05em; text-transform: uppercase;">YOLOv11m CrowdHuman &bull; Databricks Medallion Lakehouse</span>
             </div>
             <h1 style="font-size: 32px; font-weight: 900; background: linear-gradient(135deg, #ffffff 0%, #5eead4 100%); -webkit-background-clip: text; -webkit-text-fill-color: transparent; margin: 0;">
                 SmartCrowd: Real-Time Crowd Analytics & People Counting

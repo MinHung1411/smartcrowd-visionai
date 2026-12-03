@@ -13,7 +13,7 @@ pinned: false
 
 > An enterprise-oriented Computer Vision and analytics platform for pedestrian counting, bi-directional flux estimation, perimeter security, and automated crowd density surveillance. Powered by fine-tuned **YOLOv11**, **ByteTrack** multi-object tracking, and a **Databricks Medallion Lakehouse** architecture.
 
-[![Live Demo](https://img.shields.io/badge/Demo-HuggingFace_Space-FF6B35?style=flat-square&logo=huggingface)](https://minhunhooo-smartcrowd-visionai.hf.space)
+[![Live Demo](https://img.shields.io/badge/Demo-HuggingFace_Space-FF6B35?style=flat-square&logo=huggingface)](https://minhunhooo-crowd-people-counter.hf.space)
 [![GitHub](https://img.shields.io/badge/Source-GitHub-181717?style=flat-square&logo=github)](https://github.com/MinHung1411/smartcrowd-visionai)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11-3776AB?style=flat-square&logo=python)](https://www.python.org/)
 [![Model](https://img.shields.io/badge/YOLOv11-Ultralytics-blue?style=flat-square)](https://github.com/ultralytics/ultralytics)
@@ -23,7 +23,7 @@ pinned: false
 ---
 
 ### Quick Demo Access
-- **Production URL**: [https://minhunhooo-smartcrowd-visionai.hf.space](https://minhunhooo-smartcrowd-visionai.hf.space)
+- **Production URL**: [https://minhunhooo-crowd-people-counter.hf.space](https://minhunhooo-crowd-people-counter.hf.space)
 - **Evaluation Account**: `demo` / `demo123` *(Pre-filled on login page — click **Đăng nhập vào hệ thống**)*
 - **Admin Account**: `admin` / `admin123` *(Full configuration and administrative access)*
 
