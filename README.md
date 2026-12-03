@@ -14,7 +14,7 @@ pinned: false
 
 > An enterprise-oriented Computer Vision and analytics platform for pedestrian counting, bi-directional flux estimation, perimeter security, and automated crowd density surveillance. Powered by fine-tuned **YOLOv11**, **ByteTrack** multi-object tracking, and a **Databricks Medallion Lakehouse** architecture.
 
-[![Live Demo](https://img.shields.io/badge/Demo-HuggingFace_Space-FF6B35?style=flat-square&logo=huggingface)](https://minhunhooo-crowd-people-counter.hf.space)
+[![Live Demo](https://img.shields.io/badge/Demo-HuggingFace_Space-FF6B35?style=flat-square&logo=huggingface)](https://minhunhooo-smartcrowd-visionai.hf.space)
 [![GitHub](https://img.shields.io/badge/Source-GitHub-181717?style=flat-square&logo=github)](https://github.com/MinHung1411/smartcrowd-visionai)
 [![Python](https://img.shields.io/badge/Python-3.10%20%7C%203.11-3776AB?style=flat-square&logo=python)](https://www.python.org/)
 [![Model](https://img.shields.io/badge/YOLOv11-Ultralytics-blue?style=flat-square)](https://github.com/ultralytics/ultralytics)
@@ -24,7 +24,7 @@ pinned: false
 ---
 
 ### Quick Demo Access
-- **Production URL**: [https://minhunhooo-crowd-people-counter.hf.space](https://minhunhooo-crowd-people-counter.hf.space)
+- **Production URL**: [https://minhunhooo-smartcrowd-visionai.hf.space](https://minhunhooo-smartcrowd-visionai.hf.space)
 - **Evaluation Account**: `demo` / `demo123` *(Pre-filled on login page — click **Đăng nhập vào hệ thống**)*
 - **Admin Account**: `admin` / `admin123` *(Full configuration and administrative access)*
 
@@ -164,6 +164,11 @@ Access the dashboard at `http://localhost:5000`.
 
 ```
 smartcrowd-visionai/
+├── app.py                             # Hugging Face Space & Gradio/Flask router entrypoint
+├── best.pt                            # Fine-tuned YOLOv11 Medium (CrowdHuman) weights
+├── wsgi.py                            # WSGI production entrypoint
+├── requirements.txt                   # Core Python dependencies
+├── packages.txt                       # Linux system packages (ffmpeg, libgl1)
 ├── src/                               # Application source code
 │   ├── app/
 │   │   ├── models/                    # SQLAlchemy models (User, Detection)
@@ -171,26 +176,25 @@ smartcrowd-visionai/
 │   │   │   ├── crowd_service.py       # YOLOv11m + ByteTrack + ROI + Video engine
 │   │   │   ├── alert_service.py       # Telegram & Webhook notification dispatcher
 │   │   │   └── db_service.py          # Databricks Lakehouse / SQLite sync
-│   │   ├── templates/                 # Production web templates (Tailwind CSS)
+│   │   ├── templates/                 # Clean Slate-White UI templates (Tailwind CSS)
 │   │   │   ├── detection/camera.html  # Live camera tracking & interactive polygon fence
 │   │   │   ├── detection/video.html   # Video batch processing & timeline chart
+│   │   │   ├── detection/upload.html  # Dense crowd image analysis
 │   │   │   ├── dashboard.html         # Operational KPI overview & traffic curves
-│   │   │   └── auth/login.html        # Secure authentication view
+│   │   │   └── auth/login.html        # Minimal authentication view
 │   │   └── views/                     # Flask Blueprints (auth, detection, main)
 │   ├── config/config.py               # Runtime environment configuration
-│   ├── best.pt                        # Fine-tuned YOLOv11 Medium model weights
-│   └── run.py                         # Standalone server entrypoint
+│   └── run.py                         # Standalone local server entrypoint
 ├── sql/                               # Databricks Lakehouse SQL DDL & transformations
 │   ├── 01_create_schemas.sql          # Catalog & schema definitions
 │   ├── 02_bronze_from_app.sql         # Bronze layer ingest
 │   ├── 03_silver_enriched.sql         # Silver enrichment & feature engineering
-│   └── 04_gold_tables.sql             # Gold summary aggregation tables
-├── tests/                             # Automated test suite
-│   ├── test_app.py                    # Application route and authentication tests
-│   └── test_ingestion.py              # Data ingestion pipeline unit tests
-├── .github/workflows/ci.yml           # Automated CI/CD validation pipeline
-├── requirements.txt                   # Production dependency specifications
-└── README.md                          # Technical documentation
+│   ├── 04_gold_tables.sql             # Gold summary aggregation tables
+│   └── 05_mlflow_experiment.sql       # ML experiment tracking view
+├── scripts/databricks/                # Databricks asset & workflow automation utilities
+├── docs/                              # Architecture diagrams & deployment guides
+├── tests/                             # Automated test suite (pytest)
+└── .github/workflows/ci.yml           # Automated CI/CD validation pipeline
 ```
 
 ---

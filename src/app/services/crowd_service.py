@@ -15,17 +15,21 @@ class CrowdTrackerService:
     def __init__(self, model_path=None):
         if model_path is None:
             src_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..'))
-            default_path = os.path.join(src_dir, 'best.pt')
-            model_path = os.environ.get('YOLO_MODEL_PATH') or default_path
-            if not os.path.exists(model_path):
-                model_path = 'best.pt'
+            root_dir = os.path.dirname(src_dir)
+            candidates = [
+                os.environ.get('YOLO_MODEL_PATH'),
+                os.path.join(root_dir, 'best.pt'),
+                os.path.join(src_dir, 'best.pt'),
+                'best.pt',
+            ]
+            model_path = next((p for p in candidates if p and os.path.exists(p)), 'best.pt')
                 
         self.model_path = model_path
         self.model = None
         
         # Remote AI Microservice Settings (Hugging Face)
         self.hf_client = None
-        self.hf_space_url = os.environ.get('HF_SPACE_URL', 'https://minhunhooo-crowd-people-counter.hf.space')
+        self.hf_space_url = os.environ.get('HF_SPACE_URL', 'https://minhunhooo-smartcrowd-visionai.hf.space')
         
         # Cấu hình đếm & tracking
         self.conf_threshold = 0.20

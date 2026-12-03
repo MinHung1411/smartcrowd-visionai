@@ -1,14 +1,63 @@
-from flask import Blueprint, render_template, request, jsonify, redirect, url_for, current_app, send_file, flash
-from flask_login import login_required, current_user
-from app.models.user import User
-from app.models.detection import Detection, db
-from sqlalchemy import func
+from datetime import datetime
+import csv
+from io import StringIO
 import json
 import os
+from threading import Thread
+
 import cv2
-import numpy as np
+from flask import Blueprint, Response, current_app, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask_login import current_user, login_required
+
+from app.models.detection import Detection, db
+from app.models.user import User
 
 main_bp = Blueprint('main', __name__)
+
+
+def _remove_uploaded_file(filename):
+    """Safely remove an uploaded file from UPLOAD_FOLDER if it exists."""
+    if not filename:
+        return
+    try:
+        filepath = os.path.join(current_app.config['UPLOAD_FOLDER'], filename)
+        if os.path.exists(filepath):
+            os.remove(filepath)
+    except Exception:
+        pass
+
+
+def _trigger_pipeline_async():
+    """Run Databricks Silver/Gold table sync in background without blocking requests."""
+    try:
+        from app.services.db_service import trigger_pipeline_update
+        Thread(target=trigger_pipeline_update, daemon=True).start()
+    except Exception:
+        pass
+
+
+def _delete_single_detection_record(detection):
+    """Delete one detection record and its image file, then trigger Lakehouse sync."""
+    _remove_uploaded_file(detection.image_path)
+    db.session.delete(detection)
+    db.session.commit()
+    _trigger_pipeline_async()
+
+
+def _delete_bulk_detection_records(user_id, detection_type='all'):
+    """Delete multiple detection records for a user and remove associated image files."""
+    query = Detection.query.filter_by(user_id=user_id)
+    if detection_type != 'all':
+        query = query.filter_by(detection_type=detection_type)
+
+    detections = query.all()
+    for detection in detections:
+        _remove_uploaded_file(detection.image_path)
+
+    query.delete(synchronize_session=False)
+    db.session.commit()
+    _trigger_pipeline_async()
+    return len(detections)
 
 @main_bp.route('/')
 def index():
@@ -95,7 +144,6 @@ def dashboard():
 def generate_ai_report():
     """Tự động tổng hợp và sinh báo cáo ca làm việc thông minh bằng AI"""
     try:
-        from datetime import datetime
         detections = Detection.query.order_by(Detection.timestamp.desc()).all()
         
         total_records = len(detections)
@@ -170,20 +218,16 @@ def get_detection_details(detection_id):
         if isinstance(obj, dict):
             processed_objects.append(obj)
         elif isinstance(obj, str):
-            # Try to parse if it's a JSON string
             try:
-                import json
                 parsed_obj = json.loads(obj)
                 processed_objects.append(parsed_obj)
-            except:
-                # If it's just a string, create object structure
+            except Exception:
                 processed_objects.append({
                     'en': obj,
                     'vi': obj,
                     'confidence': 'N/A'
                 })
         else:
-            # Handle other types
             processed_objects.append({
                 'en': str(obj),
                 'vi': str(obj),
@@ -193,17 +237,13 @@ def get_detection_details(detection_id):
     # Check for annotated image (image with detection results)
     annotated_image_url = None
     if detection.image_path:
-        # Try to find annotated image (usually prefixed with 'annotated_')
-        import os
-        base_filename = os.path.splitext(detection.image_path)[0]
-        extension = os.path.splitext(detection.image_path)[1]
+        base_filename, extension = os.path.splitext(detection.image_path)
         annotated_filename = f"annotated_{base_filename}{extension}"
         annotated_path = os.path.join(current_app.config['UPLOAD_FOLDER'], annotated_filename)
         
         if os.path.exists(annotated_path):
             annotated_image_url = url_for('detection.uploaded_file', filename=annotated_filename)
         else:
-            # Fallback to original image
             annotated_image_url = url_for('detection.uploaded_file', filename=detection.image_path)
     
     return jsonify({
@@ -217,70 +257,28 @@ def get_detection_details(detection_id):
     })
 
 @main_bp.route('/api/delete-detection/<int:detection_id>', methods=['DELETE'])
+@main_bp.route('/api/detection/<int:detection_id>/delete', methods=['DELETE'])
 @login_required
 def delete_detection_api(detection_id):
-    print(f"Attempting to delete detection {detection_id} for user {current_user.id}")
     detection = Detection.query.filter_by(id=detection_id, user_id=current_user.id).first()
     if not detection:
-        print(f"Detection {detection_id} not found for user {current_user.id}")
         return jsonify({'success': False, 'error': 'Detection not found'}), 404
     
     try:
-        print(f"Found detection {detection_id}: {detection.detection_type}")
-        # Delete image file if exists
-        if detection.image_path:
-            import os
-            image_path = os.path.join(current_app.config['UPLOAD_FOLDER'], detection.image_path)
-            if os.path.exists(image_path):
-                os.remove(image_path)
-        
-        # Delete detection from database
-        db.session.delete(detection)
-        db.session.commit()
-        
-        # Trigger background pipeline update to sync Silver and Gold tables
-        try:
-            from threading import Thread
-            from app.services.db_service import trigger_pipeline_update
-            Thread(target=trigger_pipeline_update).start()
-        except Exception as te:
-            print(f"DEBUG: Failed to trigger background pipeline update: {te}")
-        
-        print(f"Successfully deleted detection {detection_id}")
+        _delete_single_detection_record(detection)
         return jsonify({'success': True, 'message': 'Detection deleted successfully'})
     except Exception as e:
         db.session.rollback()
-        print(f"Error deleting detection {detection_id}: {e}")
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @main_bp.route('/api/delete-all-detections', methods=['DELETE'])
+@main_bp.route('/api/detections/delete-all', methods=['DELETE'])
 @login_required
 def delete_all_detections_api():
+    detection_type = request.args.get('type', 'all')
     try:
-        # Get all user detections
-        detections = Detection.query.filter_by(user_id=current_user.id).all()
-        
-        # Delete all image files
-        import os
-        for detection in detections:
-            if detection.image_path:
-                image_path = os.path.join(current_app.config['UPLOAD_FOLDER'], detection.image_path)
-                if os.path.exists(image_path):
-                    os.remove(image_path)
-        
-        # Delete all detections from database in bulk
-        Detection.query.filter_by(user_id=current_user.id).delete(synchronize_session=False)
-        db.session.commit()
-        
-        # Trigger background pipeline update to sync Silver and Gold tables
-        try:
-            from threading import Thread
-            from app.services.db_service import trigger_pipeline_update
-            Thread(target=trigger_pipeline_update).start()
-        except Exception as te:
-            print(f"DEBUG: Failed to trigger background pipeline update: {te}")
-        
-        return jsonify({'success': True, 'message': 'All detections deleted successfully'})
+        _delete_bulk_detection_records(current_user.id, detection_type=detection_type)
+        return jsonify({'success': True, 'message': f'All {detection_type} detections deleted successfully'})
     except Exception as e:
         db.session.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -289,10 +287,6 @@ def delete_all_detections_api():
 @login_required
 def export_single_detection(detection_id):
     try:
-        import csv
-        from io import StringIO
-        from flask import Response
-        
         detection = Detection.query.filter_by(id=detection_id, user_id=current_user.id).first()
         if not detection:
             return jsonify({'success': False, 'error': 'Detection not found'}), 404
@@ -375,10 +369,6 @@ def export_single_detection(detection_id):
 @login_required
 def export_detections():
     try:
-        import csv
-        from io import StringIO
-        from flask import Response
-        
         # Get all user detections
         detections = Detection.query.filter_by(user_id=current_user.id).order_by(Detection.timestamp.desc()).all()
         
@@ -439,13 +429,12 @@ def api_recent_detections():
     
     query = Detection.query
     try:
-        from flask_login import current_user
         if current_user.is_authenticated:
             query = query.filter_by(user_id=current_user.id)
         else:
-            query = query.filter_by(user_id=1)  # Default user
-    except:
-        query = query.filter_by(user_id=1)  # Default user
+            query = query.filter_by(user_id=1)
+    except Exception:
+        query = query.filter_by(user_id=1)
     
     if detection_type != 'all':
         query = query.filter_by(detection_type=detection_type)
@@ -454,18 +443,6 @@ def api_recent_detections():
     
     detections_data = []
     for detection in recent_detections:
-        objects_detected = detection.get_objects_detected()
-        
-        # Extract dominant info for face detections
-        dominant_info = None
-        confidence = 0
-        
-        if (detection.detection_type == 'face' or detection.detection_type == 'face_camera') and objects_detected:
-            # Get the face with highest confidence
-            dominant_info_obj = max(objects_detected, key=lambda x: x.get('confidence', 0))
-            dominant_info = dominant_info_obj.get('name', 'Unknown')
-            confidence = dominant_info_obj.get('confidence', 0)
-        
         detections_data.append({
             'id': detection.id,
             'image_path': detection.image_path,
@@ -474,8 +451,8 @@ def api_recent_detections():
             'timestamp': detection.timestamp.isoformat(),
             'objects_detected': detection.objects_detected,
             'confidence_scores': detection.confidence_scores,
-            'dominant_info': dominant_info,  # Add for face detection
-            'confidence': confidence  # Add for face detection
+            'dominant_info': None,
+            'confidence': 0
         })
     
     return jsonify({
@@ -484,77 +461,6 @@ def api_recent_detections():
         'count': len(detections_data)
     })
 
-@main_bp.route('/api/detection/<int:detection_id>/delete', methods=['DELETE'])
-@login_required
-def delete_detection(detection_id):
-    """Delete a specific detection"""
-    detection = Detection.query.filter_by(id=detection_id, user_id=current_user.id).first()
-    
-    if not detection:
-        return jsonify({'error': 'Detection not found'}), 404
-    
-    # Delete image file
-    try:
-        image_path = os.path.join(current_app.config['UPLOAD_FOLDER'], detection.image_path)
-        if os.path.exists(image_path):
-            os.remove(image_path)
-    except Exception as e:
-        print(f"Error deleting image file: {e}")
-    
-    # Delete database record
-    db.session.delete(detection)
-    db.session.commit()
-    
-    # Trigger background pipeline update to sync Silver and Gold tables
-    try:
-        from threading import Thread
-        from app.services.db_service import trigger_pipeline_update
-        Thread(target=trigger_pipeline_update).start()
-    except Exception as te:
-        print(f"DEBUG: Failed to trigger background pipeline update: {te}")
-    
-    return jsonify({'success': True, 'message': 'Detection deleted successfully'})
-
-@main_bp.route('/api/detections/delete-all', methods=['DELETE'])
-@login_required
-def delete_all_detections():
-    """Delete all detections for current user"""
-    detection_type = request.args.get('type', 'all')
-    
-    query = Detection.query.filter_by(user_id=current_user.id)
-    
-    if detection_type != 'all':
-        query = query.filter_by(detection_type=detection_type)
-    
-    detections = query.all()
-    
-    # Delete all image files
-    for detection in detections:
-        try:
-            image_path = os.path.join(current_app.config['UPLOAD_FOLDER'], detection.image_path)
-            if os.path.exists(image_path):
-                os.remove(image_path)
-        except Exception as e:
-            print(f"Error deleting image file {detection.image_path}: {e}")
-    
-    # Delete all database records in bulk to prevent transaction conflicts in Databricks
-    if detection_type != 'all':
-        Detection.query.filter_by(user_id=current_user.id, detection_type=detection_type).delete(synchronize_session=False)
-    else:
-        Detection.query.filter_by(user_id=current_user.id).delete(synchronize_session=False)
-    
-    db.session.commit()
-    
-    # Trigger background pipeline update to sync Silver and Gold tables
-    try:
-        from threading import Thread
-        from app.services.db_service import trigger_pipeline_update
-        Thread(target=trigger_pipeline_update).start()
-    except Exception as te:
-        print(f"DEBUG: Failed to trigger background pipeline update: {te}")
-    
-    return jsonify({'success': True, 'message': f'All {detection_type} detections deleted successfully'})
-
 @main_bp.route('/api/users/<int:user_id>/toggle-admin', methods=['POST'])
 @login_required
 def toggle_user_admin(user_id):
@@ -562,7 +468,6 @@ def toggle_user_admin(user_id):
     if not current_user.is_admin():
         return jsonify({'success': False, 'error': 'Admin access required'}), 403
     
-    # Prevent self-modification
     if user_id == current_user.id:
         return jsonify({'success': False, 'error': 'Cannot modify your own admin rights'}), 400
     
@@ -571,29 +476,11 @@ def toggle_user_admin(user_id):
         return jsonify({'success': False, 'error': 'User not found'}), 404
     
     try:
-        data = request.get_json()
-        print(f"DEBUG: Raw request data: {data}")
-        print(f"DEBUG: Request content type: {request.content_type}")
-        print(f"DEBUG: Request form: {request.form}")
-        
-        make_admin = data.get('make_admin', False)
-        print(f"DEBUG: Parsed make_admin: {make_admin}")
-        print(f"DEBUG: Type of make_admin: {type(make_admin)}")
-        
-        print(f"DEBUG: Toggling admin rights for user {user_id}")
-        print(f"DEBUG: Current user role: {user.role}")
-        print(f"DEBUG: Make admin: {make_admin}")
-        
+        data = request.get_json() or {}
+        make_admin = bool(data.get('make_admin', False))
         user.role = 'admin' if make_admin else 'user'
-        print(f"DEBUG: New user role: {user.role}")
-        
         db.session.commit()
-        print(f"DEBUG: Database committed")
-        
-        # Verify the change
         db.session.refresh(user)
-        print(f"DEBUG: Verified user role after commit: {user.role}")
-        print(f"DEBUG: user.is_admin(): {user.is_admin()}")
         
         action = 'granted' if make_admin else 'removed'
         return jsonify({
@@ -603,9 +490,8 @@ def toggle_user_admin(user_id):
             'user_is_admin': user.is_admin(),
             'make_admin_received': make_admin
         })
-        
     except Exception as e:
-        print(f"Error toggling admin rights for user {user_id}: {e}")
+        db.session.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @main_bp.route('/api/users/<int:user_id>/delete', methods=['DELETE'])
@@ -615,7 +501,6 @@ def delete_user_account(user_id):
     if not current_user.is_admin():
         return jsonify({'success': False, 'error': 'Admin access required'}), 403
     
-    # Prevent self-deletion
     if user_id == current_user.id:
         return jsonify({'success': False, 'error': 'Cannot delete your own account'}), 400
     
@@ -624,51 +509,18 @@ def delete_user_account(user_id):
         return jsonify({'success': False, 'error': 'User not found'}), 404
     
     try:
-        print(f"DEBUG: Deleting user {user_id} ({user.username})")
-        
-        # Get all detections for this user
-        detections = Detection.query.filter_by(user_id=user_id).all()
-        print(f"DEBUG: Found {len(detections)} detections for user {user_id}")
-        
-        # Delete all detection image files
-        deleted_files = 0
-        for detection in detections:
-            try:
-                image_path = os.path.join(current_app.config['UPLOAD_FOLDER'], detection.image_path)
-                if os.path.exists(image_path):
-                    os.remove(image_path)
-                    deleted_files += 1
-                    print(f"DEBUG: Deleted image file: {image_path}")
-            except Exception as e:
-                print(f"DEBUG: Error deleting image file {image_path}: {e}")
-        
-        # Delete all detection records in bulk to prevent transaction conflicts in Databricks
-        Detection.query.filter_by(user_id=user_id).delete(synchronize_session=False)
-        
-        # Delete user account
+        deleted_detections = _delete_bulk_detection_records(user_id)
         db.session.delete(user)
         db.session.commit()
-        
-        # Trigger background pipeline update to sync Silver and Gold tables
-        try:
-            from threading import Thread
-            from app.services.db_service import trigger_pipeline_update
-            Thread(target=trigger_pipeline_update).start()
-        except Exception as te:
-            print(f"DEBUG: Failed to trigger background pipeline update: {te}")
-        
-        print(f"DEBUG: Successfully deleted user {user_id} and {len(detections)} detections")
-        print(f"DEBUG: Deleted {deleted_files} image files")
         
         return jsonify({
             'success': True, 
             'message': f'Account for "{user.username}" deleted successfully',
-            'deleted_detections': len(detections),
-            'deleted_files': deleted_files
+            'deleted_detections': deleted_detections,
+            'deleted_files': deleted_detections
         })
-        
     except Exception as e:
-        print(f"Error deleting user account {user_id}: {e}")
+        db.session.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @main_bp.route('/api/profile/update', methods=['POST'])
@@ -676,31 +528,20 @@ def delete_user_account(user_id):
 def update_profile():
     """Update user profile information"""
     try:
-        data = request.get_json()
+        data = request.get_json() or {}
         
-        print(f"DEBUG: Updating profile for user {current_user.id}")
-        print(f"DEBUG: Profile data received: {data}")
-        
-        # Update birth_date if provided
         birth_date = data.get('birth_date')
         if birth_date:
-            from datetime import datetime
             try:
                 current_user.birth_date = datetime.strptime(birth_date, '%Y-%m-%d').date()
-                print(f"DEBUG: Updated birth_date to {current_user.birth_date}")
-            except ValueError as e:
-                print(f"DEBUG: Invalid birth_date format: {e}")
+            except ValueError:
                 return jsonify({'success': False, 'error': 'Invalid birth date format'}), 400
         
-        # Update location if provided
         location = data.get('location')
         if location is not None:
             current_user.location = location.strip() if location.strip() else None
-            print(f"DEBUG: Updated location to {current_user.location}")
         
-        # Save changes
         db.session.commit()
-        print(f"DEBUG: Profile updated successfully")
         
         return jsonify({
             'success': True, 
@@ -708,9 +549,8 @@ def update_profile():
             'birth_date': current_user.birth_date.strftime('%Y-%m-%d') if current_user.birth_date else None,
             'location': current_user.location
         })
-        
     except Exception as e:
-        print(f"Error updating profile: {e}")
+        db.session.rollback()
         return jsonify({'success': False, 'error': str(e)}), 500
 
 @main_bp.route('/api/detection/<int:detection_id>/download')

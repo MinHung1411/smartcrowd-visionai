@@ -35,3 +35,18 @@ def test_logout(client):
     response = client.get('/auth/logout', follow_redirects=True)
     assert response.status_code == 200
     assert response.request.path == '/auth/login'
+
+
+def test_core_smartcrowd_routes(client):
+    """Verify core dashboard and detection pages load after blueprint cleanup."""
+    client.post('/auth/login', data={'email': 'demo', 'password': 'demo123'})
+    for route in ['/dashboard', '/detection/camera', '/detection/video', '/detection/upload', '/history', '/settings']:
+        resp = client.get(route)
+        assert resp.status_code == 200, f"Route {route} returned {resp.status_code}"
+
+
+def test_crowd_service_model_path_resolves():
+    """Verify CrowdTrackerService resolves root best.pt without src/best.pt duplicate."""
+    from app.services.crowd_service import crowd_tracker
+    assert os.path.exists(crowd_tracker.model_path)
+    assert crowd_tracker.hf_space_url == 'https://minhunhooo-smartcrowd-visionai.hf.space'

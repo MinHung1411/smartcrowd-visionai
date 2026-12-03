@@ -58,14 +58,10 @@ def create_app(config_class=Config):
     from app.views.auth import auth_bp
     from app.views.main import main_bp
     from app.views.detection import detection_bp
-    from app.views.color_detection import color_detection_bp
-    from app.views.face_detection import face_detection_bp
-    
+
     app.register_blueprint(auth_bp, url_prefix='/auth')
     app.register_blueprint(main_bp)
     app.register_blueprint(detection_bp, url_prefix='/detection')
-    app.register_blueprint(color_detection_bp, url_prefix='/color')
-    app.register_blueprint(face_detection_bp, url_prefix='/face')
     
     # Create database tables and seed default users
     with app.app_context():
